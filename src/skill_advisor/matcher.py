@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -85,6 +86,25 @@ def _embedding_picks(
     return out
 
 
+def _without_negative_triggers(
+    ranked: list[tuple[CatalogEntry, float]], prompt: str
+) -> list[tuple[CatalogEntry, float]]:
+    """Remove entries whose author-declared negative regex matches the prompt."""
+    eligible: list[tuple[CatalogEntry, float]] = []
+    for entry, score in ranked:
+        excluded = False
+        for pattern in entry.negative_triggers:
+            try:
+                if re.search(pattern, prompt, flags=re.IGNORECASE):
+                    excluded = True
+                    break
+            except re.error:
+                log.warning("ignoring invalid negative trigger regex for %s: %r", entry.name, pattern)
+        if not excluded:
+            eligible.append((entry, score))
+    return eligible
+
+
 def pick_stateless(
     prompt: str,
     cfg: Config,
@@ -117,6 +137,10 @@ def pick_stateless(
     min_score = cfg.matcher.min_embedding_score if threshold is None else threshold
 
     ranked, query_embedding = index_mod.embed_and_rank(prompt, idx, k_candidates)
+    # Apply exclusions before either the deterministic top-K or the optional
+    # judge chooses among candidates; a rejected top match must not be rescued
+    # by the next skill from the same domain.
+    ranked = _without_negative_triggers(ranked, prompt)
     if trace is not None:
         trace.query_embedding = query_embedding
 
@@ -327,6 +351,12 @@ def pick(
     """Return picks for a prompt, with an effort recommendation attached."""
     cfg = config or load_config()
     result = _pick_inner(prompt, cfg, session_id, trace)
+    if result is not None:
+        picks = [
+            p for p in result.picks
+            if _without_negative_triggers([(p.entry, 0.0)], prompt)
+        ]
+        result = dataclasses.replace(result, picks=picks) if picks else None
     if result is None or not cfg.effort.enabled:
         return result
 

@@ -18,6 +18,20 @@ def test_scan_finds_user_and_plugin_skills(fake_claude_home):
     assert "no-desc" not in names
 
 
+def test_scan_reads_skill_negative_triggers(fake_claude_home):
+    skill = fake_claude_home / "skills" / "demo-skill" / "SKILL.md"
+    skill.write_text(
+        "---\nname: demo-skill\ndescription: Demo helper.\n"
+        "metadata:\n  skill-advisor:\n    negative_triggers:\n"
+        "      - 'personal train ticket'\n---\n",
+        encoding="utf-8",
+    )
+
+    entry = next(e for e in catalog.scan() if e.name == "demo-skill")
+
+    assert entry.negative_triggers == ("personal train ticket",)
+
+
 def test_scan_includes_builtin_subagents_and_commands(fake_claude_home):
     entries = catalog.scan()
     kinds = {e.kind for e in entries}
