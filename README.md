@@ -360,6 +360,22 @@ advisor picks them up automatically; you don't need `sync-skills` for these.
 
 ---
 
+### Skill-specific negative routing
+
+A skill can declare `metadata.skill-advisor.negative_triggers` in its `SKILL.md` YAML frontmatter
+as a list of Python regular expressions. The advisor removes that skill from the prompt's candidate set
+when any expression matches (case-insensitive), before embedding picks or the optional judge
+selects the final result. Use this when a skill's vocabulary overlaps with a domain it must not
+handle. Invalid expressions are ignored with a warning. The field affects only Skill Advisor;
+it does not alter Claude Code's native skill matching.
+
+```yaml
+metadata:
+  skill-advisor:
+    negative_triggers:
+      - 'personal train ticket cancellation'
+```
+
 ## Everyday use
 
 ```bash

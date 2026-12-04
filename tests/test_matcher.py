@@ -51,6 +51,25 @@ def test_pick_starts_lifecycle_on_trigger_prompt(isolated_paths):
     assert any(p.entry.name == "Plan" for p in result.picks)
 
 
+def test_pick_filters_negative_trigger_from_lifecycle_phase_picks(isolated_paths):
+    """Lifecycle phase picks bypass pick_stateless; pick() must still apply the filter."""
+    from dataclasses import replace
+
+    stub = _prime_index(isolated_paths)
+    entries = [
+        replace(e, negative_triggers=(r"rate limiter",)) if e.name == "Plan" else e
+        for e in _toy_catalog()
+    ]
+    catalog_mod.save(entries)
+    index_mod.save(entries, index_mod.load().embeddings, "hash")
+
+    with patch.object(index_mod, "_embed_model", return_value=stub):
+        result = matcher.pick("build a rate limiter for the api", session_id="s1")
+
+    assert lifecycle.load("s1").phase == lifecycle.PLANNING
+    assert result is None or all(p.entry.name != "Plan" for p in result.picks)
+
+
 def test_pick_no_lifecycle_marker_disables_trigger(isolated_paths):
     stub = _prime_index(isolated_paths)
     with patch.object(index_mod, "_embed_model", return_value=stub):
@@ -184,6 +203,27 @@ def test_pick_stateless_returns_top_k_in_score_order(isolated_paths):
     assert [p.entry.name for p in picks] == ["alpha", "beta", "gamma"]
     # Reason contains the score for embedding picks.
     assert "0.90" in picks[0].reason
+
+
+def test_pick_stateless_excludes_negative_trigger_before_candidate_selection(isolated_paths):
+    from dataclasses import replace
+    from skill_advisor.config import Config
+
+    entries = _stateless_catalog()
+    entries[0] = replace(entries[0], negative_triggers=(r"train ticket|cancel my train",))
+    embeddings = np.asarray([[0.9, 0.1, 0.0], [0.8, 0.2, 0.0], [0.7, 0.3, 0.0]], dtype=np.float32)
+    catalog_mod.save(entries)
+    index_mod.save(entries, embeddings, "hash")
+
+    class _FixedEmbed:
+        def embed(self, texts):
+            for _ in texts:
+                yield np.asarray([1.0, 0.0, 0.0], dtype=np.float32)
+
+    with patch.object(index_mod, "_embed_model", return_value=_FixedEmbed()):
+        result = matcher.pick_stateless("Please cancel my train ticket", Config(), candidates=3, top_k=3)
+
+    assert [p.entry.name for p in result.picks] == ["beta", "gamma"]
 
 
 def test_pick_stateless_threshold_filters(isolated_paths):

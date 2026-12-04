@@ -49,6 +49,7 @@ class CatalogEntry:
     path: str = ""  # SKILL.md path for skills; "" for builtins
     enabled: bool = True  # resolved from skillOverrides at scan time
     invoke_name: str = ""  # what the Skill tool accepts; "" ⟹ same as `name`
+    negative_triggers: tuple[str, ...] = ()  # regexes that suppress this entry for a prompt
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -65,7 +66,10 @@ class CatalogEntry:
         corruption) is missing.
         """
         known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in known})
+        values = {k: v for k, v in data.items() if k in known}
+        if "negative_triggers" in values:
+            values["negative_triggers"] = tuple(values["negative_triggers"])
+        return cls(**values)
 
     def embed_text(self) -> str:
         return f"{self.name}: {self.description}"
@@ -107,6 +111,13 @@ def _entries_from_skill_file(
     key = overrides.override_key(
         kind="skill", namespace=namespace, path=path, name=name, dir_name=dir_name
     )
+    metadata = fm.get("metadata")
+    advisor_metadata = metadata.get("skill-advisor") if isinstance(metadata, dict) else None
+    negative_triggers = (
+        advisor_metadata.get("negative_triggers")
+        if isinstance(advisor_metadata, dict)
+        else None
+    )
     return CatalogEntry(
         kind="skill",
         name=name,
@@ -117,7 +128,17 @@ def _entries_from_skill_file(
         invoke_name=overrides.invoke_name(
             kind="skill", namespace=namespace, path=path, name=name, dir_name=dir_name
         ),
+        negative_triggers=tuple(str(pattern) for pattern in _as_string_list(negative_triggers)),
     )
+
+
+def _as_string_list(value: object) -> list[str]:
+    """Normalize an optional frontmatter list, accepting a single string too."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, str)]
+    return []
 
 
 def _entry_from_md_file(
@@ -439,6 +460,8 @@ def compute_hash(entries: list[CatalogEntry]) -> str:
         h.update(e.name.encode())
         h.update(b"\x00")
         h.update(b"1" if e.enabled else b"0")
+        h.update(b"\x00")
+        h.update(json.dumps(e.negative_triggers, ensure_ascii=False).encode())
         h.update(b"\x00")
         if e.path:
             try:
