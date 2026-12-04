@@ -51,6 +51,25 @@ def test_pick_starts_lifecycle_on_trigger_prompt(isolated_paths):
     assert any(p.entry.name == "Plan" for p in result.picks)
 
 
+def test_pick_filters_negative_trigger_from_lifecycle_phase_picks(isolated_paths):
+    """Lifecycle phase picks bypass pick_stateless; pick() must still apply the filter."""
+    from dataclasses import replace
+
+    stub = _prime_index(isolated_paths)
+    entries = [
+        replace(e, negative_triggers=(r"rate limiter",)) if e.name == "Plan" else e
+        for e in _toy_catalog()
+    ]
+    catalog_mod.save(entries)
+    index_mod.save(entries, index_mod.load().embeddings, "hash")
+
+    with patch.object(index_mod, "_embed_model", return_value=stub):
+        result = matcher.pick("build a rate limiter for the api", session_id="s1")
+
+    assert lifecycle.load("s1").phase == lifecycle.PLANNING
+    assert result is None or all(p.entry.name != "Plan" for p in result.picks)
+
+
 def test_pick_no_lifecycle_marker_disables_trigger(isolated_paths):
     stub = _prime_index(isolated_paths)
     with patch.object(index_mod, "_embed_model", return_value=stub):
